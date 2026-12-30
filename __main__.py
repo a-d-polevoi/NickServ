@@ -125,20 +125,18 @@ class NickServ(Communicator):
 
         new_main = self.get_username_main(new)
 
+        whois = await self.whois(new)
         if new_main in self.settings["registered_usernames"]:
-            whois = await self.whois(new)
             exp = self.settings["registered_usernames"][new_main]
             if whois["fingerprint"] not in exp:
                 self.send(f"Username {new} is registered to {exp}; please choose another one.\r\n/rename {new} {old}\r\n")
                 return
 
-            await self.update_user_prefixes(new, whois)
-        else:
-            await self.update_user_prefixes(new)
+        await self.update_user_prefixes(new, whois)
 
 
     async def on_message(self, username, message):
-        if not message.startswith("!"):
+        if not message.startswith("!") or not message[1:].strip():
             return
 
         command, *args = message[1:].split()
@@ -202,18 +200,16 @@ class NickServ(Communicator):
             wanted_username = username
         wanted_username = self.get_username_main(wanted_username)
 
+        whois = await self.whois(username)
         if wanted_username in self.settings["registered_usernames"]:
             self.send(f"This username is already registered\r\n")
             return
 
-        whois = await self.whois(username)
         if whois["fingerprint"] == "(no public key)":
             self.send(f"You cannot register this username because you are not authorized by public key.\r\n")
             return
 
-        if wanted_username not in self.settings["registered_usernames"]:
-            self.settings["registered_usernames"][wanted_username] = set()
-        self.settings["registered_usernames"][wanted_username].add(whois["fingerprint"])
+        self.settings["registered_usernames"][wanted_username] = {whois["fingerprint"]}
         self.save_settings()
         self.send(f"{wanted_username} is now registered to {whois['fingerprint']}.\r\n")
 
@@ -228,11 +224,11 @@ class NickServ(Communicator):
             wanted_username = username
         wanted_username = self.get_username_main(wanted_username)
 
+        whois = await self.whois(username)
         if wanted_username not in self.settings["registered_usernames"]:
             self.send(f"This username is not registered\r\n")
             return
 
-        whois = await self.whois(username)
         if whois["fingerprint"] not in self.settings["registered_usernames"][wanted_username] and "room/op" not in whois:
             self.send(f"This username is not registered to you\r\n")
             return
