@@ -4,6 +4,10 @@ import socket
 import re
 
 
+class UserLeft(Exception):
+    pass
+
+
 class Communicator:
     def __init__(self):
         self.client = SSHClient()
@@ -25,12 +29,14 @@ class Communicator:
             ev = asyncio.Event()
             holder = {}
             self.async_events[key] = (ev, holder)
-            self.send(key + "\r\n/names\r\n")
+            # One /names reply ends each lookup, even when the user has left.
+            command = "" if key == "/names" else key + "\r\n"
+            self.send(command + "/names\r\n")
         else:
             ev, holder = self.async_events[key]
-            if "data" in holder:
-                return holder["data"]
         await ev.wait()
+        if "data" not in holder:
+            raise UserLeft(key)
         return holder["data"]
 
 
@@ -43,6 +49,10 @@ class Communicator:
 
 
     def __on_info_block(self, info):
+        if not self.async_events:
+            return
+        pending = next(iter(self.async_events))
+        ev, holder = self.async_events[pending]
         if info.startswith("name: "):
             # whois
             data = {}
@@ -50,18 +60,12 @@ class Communicator:
                 key, value = line.split(": ", 1)
                 data[key] = value
             name = data["name"].lstrip("@? ")
-            key = "/whois " + name
+            if pending == "/whois " + name:
+                holder["data"] = data
         elif re.match(r"^\d+ connected: ", info):
-            # names
-            data = info.split(": ", 1)[1].split(", ")
-            key = "/names"
-        else:
-            return
-
-        if key in self.async_events:
-            ev, holder = self.async_events[key]
-            del self.async_events[key]
-            holder["data"] = data
+            if pending == "/names":
+                holder["data"] = info.split(": ", 1)[1].split(", ")
+            del self.async_events[pending]
             ev.set()
 
 
@@ -79,6 +83,13 @@ class Communicator:
                 line = line[line.rindex("\x1b[K") + 3:]
             line = line.rstrip("\r\n")
             yield line
+
+
+    async def handle(self, callback, *args):
+        try:
+            await callback(*args)
+        except UserLeft:
+            pass
 
 
     async def serve(self):
@@ -111,10 +122,13 @@ class Communicator:
 
             if line.startswith(" * "):
                 # Event
-                loop.create_task(self.on_event(line))
+                loop.create_task(self.handle(self.on_event, line))
             elif line.startswith("-> "):
                 # Start of information block
                 current_info_block = line[3:]
+                if re.match(r"^\d+ connected: ", current_info_block):
+                    self.__on_info_block(current_info_block)
+                    current_info_block = ""
             elif line.startswith("** "):
                 # Emote
                 pass
@@ -123,7 +137,7 @@ class Communicator:
                 pass
             elif ": " in line:
                 username, message = line.split(": ", 1)
-                loop.create_task(self.on_message(username, message))
+                loop.create_task(self.handle(self.on_message, username, message))
 
 
     async def on_event(self, line):

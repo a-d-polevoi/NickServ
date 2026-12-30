@@ -3,7 +3,7 @@ import os
 import re
 import json
 
-from .comm import Communicator
+from .comm import Communicator, UserLeft
 
 
 class NickServ(Communicator):
@@ -74,7 +74,10 @@ class NickServ(Communicator):
     async def init(self):
         names = await self.names()
         for name in names:
-            await self.update_user_prefixes(name)
+            try:
+                await self.update_user_prefixes(name)
+            except UserLeft:
+                continue
 
 
     async def on_event(self, event):
