@@ -2,8 +2,11 @@ import asyncio
 import os
 import re
 import json
+import time
+import logging
+from paramiko import SSHException
 
-from .comm import Communicator, UserLeft
+from .comm import Communicator, OperatorRequired, UserLeft
 
 
 class NickServ(Communicator):
@@ -394,16 +397,26 @@ class NickServ(Communicator):
             self.send(f"/rename {username} {username} {prefixes or 'remove'}\r\n")
 
 
-nickserv = NickServ()
+def main():
+    delay = 1
+    while True:
+        bot = NickServ()
+        started = time.monotonic()
+        try:
+            # Each session owns its tasks and executor. Finish both before retrying.
+            asyncio.run(bot.run())
+        except OperatorRequired as exc:
+            raise SystemExit(f"NickServ requires ssh-chat operator privileges. {exc}\n"
+                             "Check the operator key and restart NickServ.")
+        except (OSError, EOFError, SSHException, UnicodeDecodeError, asyncio.TimeoutError) as exc:
+            logging.warning("SSH session failed: %s", exc)
+        finally:
+            bot.client.close()
+        if time.monotonic() - started >= 60:
+            delay = 1
+        time.sleep(delay)
+        delay = min(delay * 2, 30)
 
 
-async def main():
-    loop = asyncio.get_running_loop()
-    loop.create_task(nickserv.init())
-
-    await nickserv.serve()
-
-    raise ValueError("Server is down")
-
-
-asyncio.run(main())
+if __name__ == "__main__":
+    main()
